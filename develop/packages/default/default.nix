@@ -1,26 +1,24 @@
-{
-  pkgs,
-  ...
-}:
+{ inputs, pkgs, ... }:
 let
-  toolchain = pkgs.rustPlatform;
-  toml = fromTOML (builtins.readFile ../../../Cargo.toml);
+  craneLib = (inputs.crane.mkLib pkgs).overrideToolchain (p: p.rustToolchain);
+
+  nativeBuildInputs = [ pkgs.pkg-config ];
+  buildInputs = [ pkgs.openssl ];
+
+  commonArgs = {
+    src = craneLib.cleanCargoSource ../../..;
+    strictDeps = true;
+    inherit nativeBuildInputs buildInputs;
+  };
 in
-# Executed by `nix build`
-toolchain.buildRustPackage {
-  pname = toml.package.name or "example";
-  version = toml.package.version or "1.0.0";
-  src = ../../../.;
-  cargoLock.lockFile = ../../../Cargo.lock;
+craneLib.buildPackage (
+  commonArgs
+  // {
+    # Dependencies are built separately so source edits do not rebuild them.
+    cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-  nativeBuildInputs = with pkgs; [
-    pkg-config
-  ];
-
-  buildInputs = with pkgs; [
-    openssl
-  ];
-
-  # For other makeRustPlatform features see:
-  # https://github.com/NixOS/nixpkgs/blob/master/doc/languages-frameworks/rust.section.md#cargo-features-cargo-features
-}
+    # Used by the cargo-check hook. Crane adds its own setup hooks to
+    # nativeBuildInputs, and those must stay out of the hook sandbox.
+    passthru.buildDeps = nativeBuildInputs ++ buildInputs;
+  }
+)
