@@ -5,22 +5,13 @@
   ...
 }:
 let
-  toolchain = pkgs.rustPlatform;
+  gitHooks = inputs.self.checks.${system}.git-hooks;
 in
 pkgs.mkShell {
-  packages = with pkgs; [
-    (with toolchain; [
-      cargo
-      rustc
-      rustLibSrc
-    ])
-    clippy
-    rustfmt
-    pkg-config
-  ];
+  inputsFrom = [ inputs.self.packages.${system}.default ];
+  packages = with pkgs; [ rustToolchain ] ++ gitHooks.enabledPackages;
 
-  RUST_SRC_PATH = "${toolchain.rustLibSrc}";
+  env.RUST_SRC_PATH = "${pkgs.rustToolchain}/lib/rustlib/src/rust/library";
 
-  inherit (inputs.self.checks.${system}.git-hooks) shellHook;
-  buildInputs = inputs.self.checks.${system}.git-hooks.enabledPackages;
+  inherit (gitHooks) shellHook;
 }

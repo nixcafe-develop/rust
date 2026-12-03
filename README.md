@@ -1,15 +1,21 @@
 # Rust development template
 
-Nix flake template for Rust projects. The development shell provides `cargo`, `rustc`, `clippy`, `rustfmt`, and `pkg-config`. The flake builds the crate with `buildRustPackage` and `Cargo.lock`, and enables pre-commit hooks for Nix and Rust files. It is built with [purr](https://flakehub.com/f/nixcafe/purr) and [git-hooks.nix](https://flakehub.com/f/cachix/git-hooks.nix).
+A Nix flake for a Rust crate. [purr](https://flakehub.com/f/nixcafe/purr) builds the flake outputs from the files in `develop/`.
 
-This repository is part of the [develop-templates](https://github.com/nixcafe/develop-templates) collection.
+## What you get
 
-## Quick start
+- The latest stable Rust from [rust-overlay](https://github.com/oxalica/rust-overlay), with `rust-src`
+- A package built with [crane](https://github.com/ipetkov/crane)
+- A dev shell with the toolchain, `pkg-config`, `openssl` and the lint tools
+- Pre-commit hooks from [git-hooks.nix](https://github.com/cachix/git-hooks.nix): `nixfmt`, `deadnix`, `statix`, `cargo-check`, `clippy`, `rustfmt`
+- `nixfmt-tree` as the flake formatter
 
-Create a project from the template:
+## Start a project
 
 ```bash
 nix flake init -t "github:nixcafe/develop-templates#rust" --refresh
+git init
+git add -A
 ```
 
 To use a shorter registry name:
@@ -17,93 +23,88 @@ To use a shorter registry name:
 ```bash
 nix registry add beans "github:nixcafe/develop-templates"
 nix flake init -t beans#rust
+git init
+git add -A
 ```
 
 If you use [cattery-modules](https://github.com/nixcafe/cattery-modules), the `beans` registry entry already exists.
 
-You can also create a GitHub repository from this template:
+Nix only sees files that git tracks, so add new files before you build. The first `nix` command writes `flake.lock`. Commit it.
+
+You can also create a GitHub repository from this one:
 
 ```bash
 gh repo create my-rust-project --template nixcafe-develop/rust --clone
 ```
 
-Enter the development shell:
+## Commands
 
 ```bash
-direnv allow
-cargo build
+nix develop                             # enter the dev shell and install the git hooks
+nix fmt                                 # format the Nix files
+nix flake check                         # run the hooks on all files
+nix build                               # build the crate and run its tests
+nix run                                 # run the binary
 ```
 
-## What's included
+With [direnv](https://direnv.net/), run `direnv allow` once and the shell loads when you enter the directory.
 
-| Item | Purpose |
-|------|---------|
-| `cargo`, `rustc` | Toolchain from `pkgs.rustPlatform` |
-| `clippy` | Rust linter |
-| `rustfmt` | Rust formatter |
-| `pkg-config` | Build dependency discovery |
-| `RUST_SRC_PATH` | Standard library sources for `rust-analyzer` |
+Inside the shell, use `cargo` as usual. `cargo fmt` formats the Rust code.
 
-`RUST_SRC_PATH` points to `toolchain.rustLibSrc`.
+## Layout
 
-## Customization
+```text
+flake.nix                                  inputs and the purr call
+Cargo.toml
+Cargo.lock
+statix.toml
+src/main.rs
+develop/
+  overlays/rust-toolchain/default.nix      toolchain, available as pkgs.rustToolchain
+  packages/default/default.nix             crane build
+  shells/default/default.nix               dev shell
+  checks/git-hooks/default.nix             hooks
+```
 
-### Change the Rust toolchain
+## Customize
 
-The shell and the package build use `pkgs.rustPlatform` from the nixpkgs input. To use a different toolchain, replace the `toolchain` binding in `develop/shells/default/default.nix` and `develop/packages/default/default.nix` with another `rustPlatform`.
+### Toolchain
 
-### Add build inputs
-
-The package build uses `pkg-config` as a native build input and `openssl` as a build input. Add other libraries to `nativeBuildInputs` or `buildInputs` in `develop/packages/default/default.nix`.
-
-### Pre-commit hooks
-
-`develop/checks/git-hooks/default.nix` enables six hooks:
-
-| Hook | What it checks |
-|------|----------------|
-| `nixfmt` | Nix file formatting |
-| `deadnix` | Dead code in Nix files |
-| `statix` | Nix anti-patterns |
-| `cargo-check` | Type-checks the crate |
-| `clippy` | Rust lint warnings |
-| `rustfmt` | Rust code formatting |
-
-The `cargo-check` hook runs with the package's `buildInputs` and `nativeBuildInputs`, so `openssl` and `pkg-config` are available during the check.
-
-### Dependencies
-
-Dependency versions are recorded in `Cargo.lock`. The package build reads the lock file directly:
+Edit `develop/overlays/rust-toolchain/default.nix`. The package, the shell and the hooks all use it.
 
 ```nix
-cargoLock.lockFile = ../../../Cargo.lock;
+# a fixed release
+final.rust-bin.stable."1.90.0".default.override { extensions = [ "rust-src" ]; }
+
+# the latest nightly
+final.rust-bin.selectLatestNightlyWith (
+  toolchain: toolchain.default.override { extensions = [ "rust-src" ]; }
+)
+
+# whatever rust-toolchain.toml says
+final.rust-bin.fromRustupToolchainFile ../../../rust-toolchain.toml
 ```
 
-Run `cargo update` to update the lock file, then rebuild with `nix build`.
+Keep `rust-src` in the toolchain, because `RUST_SRC_PATH` points to it. With `rust-toolchain.toml`, list it under `components`.
 
-## Project structure
+To move to a newer stable release, run `nix flake update rust-overlay`.
 
-```
-.
-├── flake.nix                          # flake entrypoint
-├── Cargo.toml                         # package manifest
-├── Cargo.lock                         # dependency lock file
-├── .envrc                             # direnv integration (use flake)
-├── .gitignore
-├── src/
-│   └── main.rs                        # crate entry point
-└── develop/
-    ├── packages/default/default.nix   # buildRustPackage derivation
-    ├── shells/default/default.nix     # development shell
-    └── checks/git-hooks/default.nix   # pre-commit hooks
-```
+### Native libraries
 
-## Useful commands
+Add them to `nativeBuildInputs` or `buildInputs` in `develop/packages/default/default.nix`. The dev shell and the cargo hooks pick them up.
 
-```bash
-direnv allow        # load the development shell
-nix develop         # load the shell without direnv
-cargo build         # build the crate
-nix build           # build the default package
-nix flake check     # run the flake checks, including the git hooks
-```
+### Extra source files
+
+The build only copies Cargo and Rust sources. If the crate reads other files, for example through `include_str!`, widen `src` in the package. The crane docs explain [source filtering](https://crane.dev/source-filtering.html).
+
+### Rename the crate
+
+Change `name` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit both.
+
+### Hooks
+
+Edit `develop/checks/git-hooks/default.nix`. The [hook list](https://github.com/cachix/git-hooks.nix#hooks) shows what is available. `statix.toml` holds the `statix` settings.
+
+### More outputs
+
+Add `develop/packages/<name>/default.nix`, `develop/shells/<name>/default.nix` or `develop/checks/<name>/default.nix`. purr picks them up without changes to `flake.nix`.
